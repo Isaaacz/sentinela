@@ -28,18 +28,3 @@ def salvar_amostra(conn, amostra):
         VALUES (:timestamp, :total_kb, :disponivel_kb, :uso_pct, :swap_total_kb, :swap_livre_kb, :uso_swap_pct, :cpu_uso_pct)
     """, amostra)
     conn.commit()
-
-if __name__ == "__main__":
-    import time
-    from coletor import ler_memoria, ler_cpu
-
-    conn = conectar()
-    criar_tabela(conn)
-
-    memoria = ler_memoria()
-    cpu = ler_cpu()
-    
-    amostra = {"timestamp": int(time.time()), **memoria, **cpu}
-
-    salvar_amostra(conn, amostra)
-    print(conn.execute("SELECT * FROM amostras").fetchall())
