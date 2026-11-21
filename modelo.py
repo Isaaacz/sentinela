@@ -1,18 +1,30 @@
 import sqlite3
+import time
 
 import numpy as np
 from sklearn.ensemble import IsolationForest
 
+from features import COLUNAS_FEATURES, carregar_features
+
 CAMINHO_DB = "sentinela.db"
-FEATURES = ["cpu_uso_pct", "uso_pct", "uso_swap_pct"]
 CONTAMINACAO = 0.01
+FEATURES_MODELO = ["uso_pct", "saldo_30", "cpu_media"]
+PERIODO_VAZAMENTO = ("2026-11-20 20:05", "2026-11-20 20:25")
 
 
 def carregar_dados():
     conn = sqlite3.connect(CAMINHO_DB)
-    linhas = conn.execute(f"SELECT {', '.join(FEATURES)} FROM amostras").fetchall()
+    linhas = carregar_features(conn)
     conn.close()
-    return np.array(linhas)
+    indices = [COLUNAS_FEATURES.index(nome) + 1 for nome in FEATURES_MODELO]
+    timestamps = np.array([linha[0] for linha in linhas])
+    X = np.array([[linha[i] for i in indices] for linha in linhas], dtype=float)
+    return timestamps, X
+
+
+def no_periodo(timestamps, inicio, fim):
+    horarios = np.array([time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) for ts in timestamps])
+    return (horarios >= inicio) & (horarios <= fim)
 
 
 def treinar(X):
@@ -22,25 +34,22 @@ def treinar(X):
 
 
 if __name__ == "__main__":
-    X = carregar_dados()
-    modelo = treinar(X)
-    print(f"Treinado com {X.shape[0]} amostras e {X.shape[1]} features: {', '.join(FEATURES)}")
+    timestamps, X = carregar_dados()
+    teste = no_periodo(timestamps, *PERIODO_VAZAMENTO)
 
-    testes = np.array([
-        [5.0, 70.0, 30.0],
-        [98.0, 95.0, 80.0],
-        [5.0, 50.0, 85.0],
-        [70.0, 50.0, 30.0],
-        [10.0, 50.0, 15.0],
-    ])
+    modelo = treinar(X[~teste])
+    print(f"Treinado com {(~teste).sum()} amostras de uso normal | features: {', '.join(FEATURES_MODELO)}")
 
-    print("\nCPU%   RAM%   Swap%  | resultado  nota")
-    for amostra, resultado, nota in zip(
-        testes, modelo.predict(testes), modelo.decision_function(testes)
+    alarmes_falsos = (modelo.predict(X[~teste]) == -1).sum()
+    print(f"Alarmes no uso normal: {alarmes_falsos} de {(~teste).sum()} ({alarmes_falsos / (~teste).sum() * 100:.1f}%)")
+
+    print(f"\nTeste no vazamento simulado ({PERIODO_VAZAMENTO[0]} → {PERIODO_VAZAMENTO[1][-5:]}):")
+    print("Horário    RAM%  saldo  CPU5m | resultado  nota")
+    for ts, linha, resultado, nota in zip(
+        timestamps[teste], X[teste], modelo.predict(X[teste]), modelo.decision_function(X[teste])
     ):
-        cpu, ram, swap = amostra
+        if time.localtime(ts).tm_sec >= 11 and resultado == 1:
+            continue
+        ram, saldo, cpu_media = linha
         rotulo = "ANOMALIA" if resultado == -1 else "normal"
-        print(f"{cpu:5.1f}  {ram:5.1f}  {swap:5.1f}  | {rotulo:9}  {nota:+.3f}")
-
-    anomalias = (modelo.predict(X) == -1).sum()
-    print(f"\nAnomalias no treino: {anomalias} de {len(X)} ({anomalias / len(X) * 100:.1f}%)")
+        print(f"{time.strftime('%H:%M:%S', time.localtime(ts))}  {ram:5.1f}  {saldo:+5.0f}  {cpu_media:5.1f} | {rotulo:9}  {nota:+.3f}")

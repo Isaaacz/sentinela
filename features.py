@@ -18,6 +18,34 @@ CONSULTA_VALIDAS = f"""
     WHERE variacao IS NOT NULL AND intervalo_seg <= {INTERVALO_MAX_SEG}
 """
 
+COLUNAS_FEATURES = ["cpu_uso_pct", "uso_pct", "uso_swap_pct", "saldo_30", "cpu_media"]
+
+CONSULTA_FEATURES = f"""
+    WITH passos AS (
+        SELECT timestamp, cpu_uso_pct, uso_pct, uso_swap_pct,
+               uso_pct > LAG(uso_pct) OVER (ORDER BY timestamp) AS subiu,
+               uso_pct < LAG(uso_pct) OVER (ORDER BY timestamp) AS desceu
+        FROM amostras
+    ),
+    janelas AS (
+        SELECT timestamp, cpu_uso_pct, uso_pct, uso_swap_pct,
+               SUM(subiu) OVER w - SUM(desceu) OVER w AS saldo_30,
+               AVG(cpu_uso_pct) OVER w AS cpu_media,
+               COUNT(*) OVER w AS n,
+               timestamp - MIN(timestamp) OVER w AS duracao_seg
+        FROM passos
+        WINDOW w AS (ORDER BY timestamp ROWS BETWEEN {JANELA - 1} PRECEDING AND CURRENT ROW)
+    )
+    SELECT timestamp, {', '.join(COLUNAS_FEATURES)}
+    FROM janelas
+    WHERE n = {JANELA} AND duracao_seg <= {INTERVALO_MAX_SEG}
+    ORDER BY timestamp
+"""
+
+
+def carregar_features(conn):
+    return conn.execute(CONSULTA_FEATURES).fetchall()
+
 
 def main():
     conn = sqlite3.connect(CAMINHO_DB)
