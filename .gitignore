@@ -2,3 +2,4 @@
 sentinela.db
 __pycache__/
 .vscode/
+.pytest_cache/
