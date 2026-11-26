@@ -1,4 +1,5 @@
 import time
+from collections import deque
 
 from alertas import alertar
 from banco import conectar, criar_tabela, salvar_amostra
@@ -8,25 +9,37 @@ from modelo import MINIMO_AMOSTRAS, selecionar, treinar_detector
 
 INTERVALO_SEG = 10
 COOLDOWN_SEG = 300
+JANELA_PERSISTENCIA = 6
+MINIMO_ANOMALIAS = 5
 
 
-def verificar(conn, modelo, ultimo_alerta):
+def deve_alertar(historico, ultimo_alerta, agora):
+    persistente = len(historico) == JANELA_PERSISTENCIA and sum(historico) >= MINIMO_ANOMALIAS
+    return persistente and agora - ultimo_alerta >= COOLDOWN_SEG
+
+
+def mensagem(linha):
+    _, _, ram, swap, saldo, cpu_media = linha
+    return (f"RAM {ram:.1f}% · swap {swap:.1f}% · saldo {saldo:+.0f} em 5 min · "
+            f"CPU média {cpu_media:.1f}%")
+
+
+def verificar(conn, modelo, historico, ultimo_alerta):
     linha = features_atuais(conn)
     if modelo is None or linha is None:
+        historico.clear()
         return ultimo_alerta, ""
 
-    if modelo.predict([selecionar(linha)])[0] == 1:
-        return ultimo_alerta, ""
+    anomalia = modelo.predict([selecionar(linha)])[0] == -1
+    historico.append(anomalia)
 
     agora = time.time()
-    if agora - ultimo_alerta >= COOLDOWN_SEG:
-        _, ram, _, saldo, cpu_media = linha[1:]
-        alertar(
-            "Sentinela: comportamento anormal",
-            f"RAM {ram:.1f}% subindo (saldo {saldo:+.0f} em 5 min) com CPU média de {cpu_media:.1f}%",
-        )
+    if deve_alertar(historico, ultimo_alerta, agora):
+        alertar("Sentinela: memória fora do padrão", mensagem(linha))
         ultimo_alerta = agora
-    return ultimo_alerta, " | ⚠️ ANOMALIA"
+
+    aviso = f" | anomalia {sum(historico)}/{len(historico)}" if anomalia else ""
+    return ultimo_alerta, aviso
 
 
 def main():
@@ -40,12 +53,13 @@ def main():
         print(f"Detector treinado com {n_treino} amostras.")
     print(f"Coletando a cada {INTERVALO_SEG}s. Ctrl+C para parar.")
 
+    historico = deque(maxlen=JANELA_PERSISTENCIA)
     ultimo_alerta = 0
     try:
         while True:
             amostra = {"timestamp": int(time.time()), **ler_memoria(), **ler_cpu()}
             salvar_amostra(conn, amostra)
-            ultimo_alerta, aviso = verificar(conn, modelo, ultimo_alerta)
+            ultimo_alerta, aviso = verificar(conn, modelo, historico, ultimo_alerta)
 
             print(
                 f"{time.strftime('%H:%M:%S')} | CPU {amostra['cpu_uso_pct']}% | "
