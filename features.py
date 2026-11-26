@@ -1,4 +1,5 @@
 import sqlite3
+import time
 
 CAMINHO_DB = "sentinela.db"
 JANELA = 30
@@ -43,8 +44,22 @@ CONSULTA_FEATURES = f"""
 """
 
 
+IDADE_MAX_SEG = 30
+
+
 def carregar_features(conn):
     return conn.execute(CONSULTA_FEATURES).fetchall()
+
+
+def features_atuais(conn):
+    linha = conn.execute(f"""
+        SELECT * FROM ({CONSULTA_FEATURES})
+        ORDER BY timestamp DESC
+        LIMIT 1
+    """).fetchone()
+    if linha is None or time.time() - linha[0] > IDADE_MAX_SEG:
+        return None
+    return linha
 
 
 def main():

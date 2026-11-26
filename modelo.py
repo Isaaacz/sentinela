@@ -12,13 +12,20 @@ FEATURES_MODELO = ["uso_pct", "saldo_30", "cpu_media"]
 PERIODO_VAZAMENTO = ("2026-11-20 20:05", "2026-11-20 20:25")
 
 
+MINIMO_AMOSTRAS = 300
+INDICES_MODELO = [COLUNAS_FEATURES.index(nome) + 1 for nome in FEATURES_MODELO]
+
+
+def selecionar(linha):
+    return [linha[i] for i in INDICES_MODELO]
+
+
 def carregar_dados():
     conn = sqlite3.connect(CAMINHO_DB)
     linhas = carregar_features(conn)
     conn.close()
-    indices = [COLUNAS_FEATURES.index(nome) + 1 for nome in FEATURES_MODELO]
     timestamps = np.array([linha[0] for linha in linhas])
-    X = np.array([[linha[i] for i in indices] for linha in linhas], dtype=float)
+    X = np.array([selecionar(linha) for linha in linhas], dtype=float).reshape(-1, len(FEATURES_MODELO))
     return timestamps, X
 
 
@@ -31,6 +38,14 @@ def treinar(X):
     modelo = IsolationForest(contamination=CONTAMINACAO, random_state=42)
     modelo.fit(X)
     return modelo
+
+
+def treinar_detector():
+    timestamps, X = carregar_dados()
+    normal = X[~no_periodo(timestamps, *PERIODO_VAZAMENTO)]
+    if len(normal) < MINIMO_AMOSTRAS:
+        return None, len(normal)
+    return treinar(normal), len(normal)
 
 
 if __name__ == "__main__":
