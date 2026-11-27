@@ -40,12 +40,19 @@ def treinar(X):
     return modelo
 
 
+def faixas_normais(X):
+    return {
+        nome: [round(float(v), 2) for v in np.percentile(X[:, i], [1, 50, 99])]
+        for i, nome in enumerate(FEATURES_MODELO)
+    }
+
+
 def treinar_detector():
     timestamps, X = carregar_dados()
     normal = X[~no_periodo(timestamps, *PERIODO_VAZAMENTO)]
     if len(normal) < MINIMO_AMOSTRAS:
-        return None, len(normal)
-    return treinar(normal), len(normal)
+        return None, len(normal), {}
+    return treinar(normal), len(normal), faixas_normais(normal)
 
 
 if __name__ == "__main__":

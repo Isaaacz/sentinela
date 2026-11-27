@@ -1,11 +1,13 @@
+import os
 import time
 from collections import deque
 
 from alertas import alertar
 from banco import conectar, criar_tabela, salvar_amostra
 from coletor import ler_cpu, ler_memoria
+from estado import gravar_estado
 from features import features_atuais
-from modelo import MINIMO_AMOSTRAS, selecionar, treinar_detector
+from modelo import CONTAMINACAO, FEATURES_MODELO, MINIMO_AMOSTRAS, selecionar, treinar_detector
 
 INTERVALO_SEG = 10
 COOLDOWN_SEG = 300
@@ -24,29 +26,58 @@ def mensagem(linha):
             f"CPU média {cpu_media:.1f}%")
 
 
-def verificar(conn, modelo, historico, ultimo_alerta):
+def verificar(conn, modelo, historico, ultimo_alerta, relatorio=None):
     linha = features_atuais(conn)
     if modelo is None or linha is None:
         historico.clear()
         return ultimo_alerta, ""
 
-    anomalia = modelo.predict([selecionar(linha)])[0] == -1
+    entrada = [selecionar(linha)]
+    anomalia = modelo.predict(entrada)[0] == -1
     historico.append(anomalia)
+    if relatorio is not None:
+        relatorio["features"] = dict(zip(FEATURES_MODELO, (round(v, 2) for v in entrada[0])))
+        if hasattr(modelo, "decision_function"):
+            relatorio["nota"] = round(float(modelo.decision_function(entrada)[0]), 4)
 
     agora = time.time()
     if deve_alertar(historico, ultimo_alerta, agora):
         alertar("Sentinela: memória fora do padrão", mensagem(linha))
         ultimo_alerta = agora
 
+    if relatorio is not None:
+        relatorio["anomalia"] = bool(anomalia)
     aviso = f" | anomalia {sum(historico)}/{len(historico)}" if anomalia else ""
     return ultimo_alerta, aviso
+
+
+def estado_atual(amostra, inicio, n_treino, faixas, historico, ultimo_alerta, alertas, relatorio, detector):
+    return {
+        "ts": amostra["timestamp"],
+        "pid": os.getpid(),
+        "inicio": inicio,
+        "intervalo_seg": INTERVALO_SEG,
+        "detector": detector,
+        "n_treino": n_treino,
+        "minimo_amostras": MINIMO_AMOSTRAS,
+        "contaminacao": CONTAMINACAO,
+        "faixas": faixas,
+        "persistencia": [MINIMO_ANOMALIAS, JANELA_PERSISTENCIA],
+        "cooldown_seg": COOLDOWN_SEG,
+        "historico": [bool(h) for h in historico],
+        "ultimo_alerta": int(ultimo_alerta),
+        "alertas": alertas,
+        "amostra": amostra,
+        **relatorio,
+    }
 
 
 def main():
     conn = conectar()
     criar_tabela(conn)
 
-    modelo, n_treino = treinar_detector()
+    inicio = int(time.time())
+    modelo, n_treino, faixas = treinar_detector()
     if modelo is None:
         print(f"Só {n_treino} amostras de treino (mínimo {MINIMO_AMOSTRAS}): coletando sem detecção.")
     else:
@@ -55,11 +86,17 @@ def main():
 
     historico = deque(maxlen=JANELA_PERSISTENCIA)
     ultimo_alerta = 0
+    alertas = 0
     try:
         while True:
             amostra = {"timestamp": int(time.time()), **ler_memoria(), **ler_cpu()}
             salvar_amostra(conn, amostra)
-            ultimo_alerta, aviso = verificar(conn, modelo, historico, ultimo_alerta)
+            relatorio = {}
+            antes = ultimo_alerta
+            ultimo_alerta, aviso = verificar(conn, modelo, historico, ultimo_alerta, relatorio)
+            alertas += ultimo_alerta != antes
+            gravar_estado(estado_atual(amostra, inicio, n_treino, faixas, historico,
+                                       ultimo_alerta, alertas, relatorio, modelo is not None))
 
             print(
                 f"{time.strftime('%H:%M:%S')} | CPU {amostra['cpu_uso_pct']}% | "

@@ -69,3 +69,19 @@ def test_verificar_sem_features_zera_o_historico():
 
     assert historico == []
     alertar.assert_not_called()
+
+
+class ModeloComNota(ModeloFalso):
+    def decision_function(self, X):
+        return [-0.08]
+
+
+def test_verificar_preenche_o_relatorio():
+    relatorio = {}
+    with patch.object(sentinela, "features_atuais", return_value=LINHA_VAZAMENTO), \
+         patch.object(sentinela, "alertar"):
+        verificar(None, ModeloComNota(-1), [], 0, relatorio)
+
+    assert relatorio["anomalia"] is True
+    assert relatorio["nota"] == -0.08
+    assert relatorio["features"] == {"uso_pct": 84.8, "saldo_30": 15, "cpu_media": 1.5}
