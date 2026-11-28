@@ -20,6 +20,10 @@ It reads CPU, RAM and swap straight from `/proc` every 10 seconds, stores the sa
 20:16:24 | CPU 1.4% | RAM 84.8% | Swap 15.4% | anomalia 5/6   → 🔔 alert
 ```
 
+<img src="docs/central.gif" alt="The Sentinela page on the desktop: RAM, swap, 5-minute rise count and average CPU, the memory chart over 30 minutes, 3 hours and 24 hours, then the model tab with the live score and each value against its normal range" width="100%">
+
+<sub>On my desktop, <code>estado.json</code> feeds a page in the notch of my shell, <a href="https://github.com/Isaaacz/glasstty">glasstty</a>: the current readings, the memory chart, the live score and how each value sits against your normal range. The page is a personal glasstty extra, not part of this repository.</sub>
+
 ## How it works
 
 ```
