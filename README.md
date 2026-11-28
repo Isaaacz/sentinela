@@ -80,6 +80,17 @@ False-alarm rate on normal usage: **~1%** of samples.
 
 The trade-off: the leak is caught about 2 minutes later in exchange for far fewer false alarms.
 
+**5. Saying why.** An alert that only lists numbers leaves you to work out which one is wrong. At training time the detector keeps each feature's normal range (the 1st to 99th percentile of your own usage), and the notification names what left it, the most extreme first:
+
+```
+Sentinela: memória subindo sem parar
+subiu 15 vezes mais do que desceu em 5 min (seu normal vai até 6)
+RAM em 92.4% (seu normal vai até 84.7%)
+RAM 92.4% · swap 15.4% · saldo +15 em 5 min · CPU média 1.5%
+```
+
+Isolation Forest scores the *combination*, so every value can sit inside its own range and the point still be one your usage never produced; the alert then says exactly that ("combinação incomum"). The same ranges, the current score and the recent checks are written to `~/.cache/sentinela/estado.json` on every sample, for any interface that wants to show them.
+
 ## Running it
 
 Requires Linux (it reads `/proc`) and Python 3.15.

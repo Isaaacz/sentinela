@@ -3,7 +3,7 @@ from unittest.mock import patch
 import pytest
 
 import sentinela
-from sentinela import COOLDOWN_SEG, deve_alertar, mensagem, verificar
+from sentinela import COOLDOWN_SEG, deve_alertar, explicar, fora_do_normal, mensagem, verificar
 
 LINHA_VAZAMENTO = (1000, 2.0, 84.8, 15.4, 15, 1.5)
 
@@ -85,3 +85,56 @@ def test_verificar_preenche_o_relatorio():
     assert relatorio["anomalia"] is True
     assert relatorio["nota"] == -0.08
     assert relatorio["features"] == {"uso_pct": 84.8, "saldo_30": 15, "cpu_media": 1.5}
+
+
+FAIXAS = {"uso_pct": [35.2, 71.0, 84.7], "saldo_30": [-12.0, -3.0, 6.0], "cpu_media": [0.73, 3.77, 78.07]}
+
+
+def test_fora_do_normal_ordena_pelo_mais_distante():
+    fora = fora_do_normal((1000, 2.0, 92.4, 15.4, 15, 1.5), FAIXAS)
+    assert [(nome, lado) for nome, _, _, lado in fora] == [("saldo_30", "acima"), ("uso_pct", "acima")]
+
+
+def test_explicar_diz_o_que_fugiu_e_por_quanto():
+    titulo, texto = explicar((1000, 2.0, 93.0, 10.0, 4, 3.0), FAIXAS)
+    assert titulo == "Sentinela: RAM acima do seu normal"
+    assert texto.splitlines()[0] == "RAM em 93.0% (seu normal vai até 84.7%)"
+    assert texto.splitlines()[-1] == mensagem((1000, 2.0, 93.0, 10.0, 4, 3.0))
+
+
+def test_explicar_memoria_subindo_vem_primeiro_quando_e_o_mais_estranho():
+    titulo, texto = explicar((1000, 2.0, 92.4, 15.4, 15, 1.5), FAIXAS)
+    assert titulo == "Sentinela: memória subindo sem parar"
+    assert texto.splitlines()[:2] == [
+        "subiu 15 vezes mais do que desceu em 5 min (seu normal vai até 6)",
+        "RAM em 92.4% (seu normal vai até 84.7%)",
+    ]
+
+
+def test_explicar_valor_abaixo_da_faixa():
+    titulo, texto = explicar((1000, 2.0, 60.0, 5.0, -20, 1.0), FAIXAS)
+    assert titulo == "Sentinela: memória caindo sem parar"
+    assert texto.splitlines()[0] == "desceu 20 vezes mais do que subiu em 5 min (seu normal vai até 12)"
+
+
+def test_explicar_combinacao_incomum_quando_tudo_esta_na_faixa():
+    titulo, texto = explicar((1000, 2.0, 80.0, 10.0, 2, 3.0), FAIXAS)
+    assert titulo == "Sentinela: combinação incomum"
+    assert "juntos" in texto
+
+
+def test_explicar_sem_faixas_mantem_o_aviso_antigo():
+    assert explicar(LINHA_VAZAMENTO, {}) == ("Sentinela: memória fora do padrão", mensagem(LINHA_VAZAMENTO))
+
+
+def test_verificar_manda_o_aviso_explicado():
+    with patch.object(sentinela, "features_atuais", return_value=LINHA_VAZAMENTO), \
+         patch.object(sentinela, "alertar") as alertar, \
+         patch("time.time", return_value=5000):
+        historico, ultimo = [], 0
+        for _ in range(6):
+            ultimo, _ = verificar(None, ModeloFalso(-1), historico, ultimo, faixas=FAIXAS)
+
+    titulo, texto = alertar.call_args.args
+    assert titulo == "Sentinela: memória subindo sem parar"
+    assert "RAM em 84.8% (seu normal vai até 84.7%)" in texto

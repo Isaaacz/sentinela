@@ -26,7 +26,55 @@ def mensagem(linha):
             f"CPU média {cpu_media:.1f}%")
 
 
-def verificar(conn, modelo, historico, ultimo_alerta, relatorio=None):
+# Como cada feature do modelo aparece no aviso, conforme saiu da faixa para
+# cima ou para baixo: (título, linha). A linha recebe o valor e o limite.
+DESCRICOES = {
+    ("uso_pct", "acima"): ("RAM acima do seu normal", "RAM em {v:.1f}% (seu normal vai até {l:.1f}%)"),
+    ("uso_pct", "abaixo"): ("RAM abaixo do seu normal", "RAM em {v:.1f}% (seu normal começa em {l:.1f}%)"),
+    ("saldo_30", "acima"): ("memória subindo sem parar",
+                            "subiu {v:.0f} vezes mais do que desceu em 5 min (seu normal vai até {l:.0f})"),
+    ("saldo_30", "abaixo"): ("memória caindo sem parar",
+                             "desceu {v_neg:.0f} vezes mais do que subiu em 5 min (seu normal vai até {l_neg:.0f})"),
+    ("cpu_media", "acima"): ("CPU acima do seu normal", "CPU média em {v:.1f}% (seu normal vai até {l:.1f}%)"),
+    ("cpu_media", "abaixo"): ("CPU abaixo do seu normal", "CPU média em {v:.1f}% (seu normal começa em {l:.1f}%)"),
+}
+
+
+def fora_do_normal(linha, faixas):
+    """As features fora da faixa normal do treino (p1 a p99), da mais longe
+    para a mais perto, como (nome, valor, limite, "acima" | "abaixo")."""
+    fora = []
+    for nome, valor in zip(FEATURES_MODELO, selecionar(linha)):
+        if nome not in faixas:
+            continue
+        baixo, _, alto = faixas[nome]
+        largura = max(alto - baixo, 1e-9)
+        if valor > alto:
+            fora.append(((valor - alto) / largura, nome, valor, alto, "acima"))
+        elif valor < baixo:
+            fora.append(((baixo - valor) / largura, nome, valor, baixo, "abaixo"))
+    return [item[1:] for item in sorted(fora, reverse=True)]
+
+
+def explicar(linha, faixas):
+    """Título e texto do aviso dizendo o que fugiu do normal e por quanto.
+    Sem faixas (detector antigo), cai no aviso só com os números."""
+    resumo = mensagem(linha)
+    if not faixas:
+        return "Sentinela: memória fora do padrão", resumo
+    fora = fora_do_normal(linha, faixas)
+    if not fora:
+        # O Isolation Forest olha a combinação: cada valor pode estar dentro da
+        # sua faixa e o conjunto, mesmo assim, nunca ter aparecido no treino.
+        return ("Sentinela: combinação incomum",
+                "Nenhum valor sozinho saiu do normal, mas juntos eles não aparecem no seu uso.\n" + resumo)
+    linhas = [DESCRICOES[nome, lado][1].format(v=valor, v_neg=-valor, l=limite, l_neg=-limite)
+              for nome, valor, limite, lado in fora]
+    nome, _, _, lado = fora[0]
+    return f"Sentinela: {DESCRICOES[nome, lado][0]}", "\n".join(linhas) + "\n" + resumo
+
+
+def verificar(conn, modelo, historico, ultimo_alerta, relatorio=None, faixas=None):
     linha = features_atuais(conn)
     if modelo is None or linha is None:
         historico.clear()
@@ -42,7 +90,7 @@ def verificar(conn, modelo, historico, ultimo_alerta, relatorio=None):
 
     agora = time.time()
     if deve_alertar(historico, ultimo_alerta, agora):
-        alertar("Sentinela: memória fora do padrão", mensagem(linha))
+        alertar(*explicar(linha, faixas))
         ultimo_alerta = agora
 
     if relatorio is not None:
@@ -93,7 +141,7 @@ def main():
             salvar_amostra(conn, amostra)
             relatorio = {}
             antes = ultimo_alerta
-            ultimo_alerta, aviso = verificar(conn, modelo, historico, ultimo_alerta, relatorio)
+            ultimo_alerta, aviso = verificar(conn, modelo, historico, ultimo_alerta, relatorio, faixas)
             alertas += ultimo_alerta != antes
             gravar_estado(estado_atual(amostra, inicio, n_treino, faixas, historico,
                                        ultimo_alerta, alertas, relatorio, modelo is not None))
