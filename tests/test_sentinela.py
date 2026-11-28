@@ -3,7 +3,8 @@ from unittest.mock import patch
 import pytest
 
 import sentinela
-from sentinela import COOLDOWN_SEG, deve_alertar, explicar, fora_do_normal, mensagem, verificar
+from sentinela import (COOLDOWN_SEG, RETREINO_SEG, RETREINO_SEM_DETECTOR_SEG, deve_alertar, explicar,
+                       fora_do_normal, mensagem, precisa_treinar, retreinar, verificar)
 
 LINHA_VAZAMENTO = (1000, 2.0, 84.8, 15.4, 15, 1.5)
 
@@ -138,3 +139,37 @@ def test_verificar_manda_o_aviso_explicado():
     titulo, texto = alertar.call_args.args
     assert titulo == "Sentinela: memória subindo sem parar"
     assert "RAM em 84.8% (seu normal vai até 84.7%)" in texto
+
+
+def test_retreina_uma_vez_por_dia_com_detector():
+    assert precisa_treinar(True, treinado_em=0, agora=RETREINO_SEG - 1) is False
+    assert precisa_treinar(True, treinado_em=0, agora=RETREINO_SEG) is True
+
+
+def test_sem_detector_tenta_de_novo_logo():
+    assert precisa_treinar(False, treinado_em=0, agora=RETREINO_SEM_DETECTOR_SEG - 1) is False
+    assert precisa_treinar(False, treinado_em=0, agora=RETREINO_SEM_DETECTOR_SEG) is True
+
+
+def test_retreinar_troca_pelo_detector_novo():
+    novo = (ModeloFalso(1), 900, FAIXAS)
+    with patch.object(sentinela, "treinar_detector", return_value=novo):
+        assert retreinar((ModeloFalso(1), 400, {})) == novo
+
+
+def test_retreinar_liga_a_deteccao_quando_chegam_amostras():
+    novo = (ModeloFalso(1), 300, FAIXAS)
+    with patch.object(sentinela, "treinar_detector", return_value=novo):
+        assert retreinar((None, 250, {})) == novo
+
+
+def test_retreinar_mantem_o_atual_se_falhar():
+    atual = (ModeloFalso(1), 400, FAIXAS)
+    with patch.object(sentinela, "treinar_detector", side_effect=RuntimeError("database is locked")):
+        assert retreinar(atual) == atual
+
+
+def test_retreinar_nao_perde_o_detector_por_falta_de_amostras():
+    atual = (ModeloFalso(1), 400, FAIXAS)
+    with patch.object(sentinela, "treinar_detector", return_value=(None, 120, {})):
+        assert retreinar(atual) == atual

@@ -13,6 +13,11 @@ INTERVALO_SEG = 10
 COOLDOWN_SEG = 300
 JANELA_PERSISTENCIA = 6
 MINIMO_ANOMALIAS = 5
+# Retreina sozinho para acompanhar o uso: uma vez por dia com detector, e a
+# cada 10 min enquanto ainda faltam amostras, para a detecção ligar assim que
+# houver dados (sem esperar o serviço reiniciar).
+RETREINO_SEG = 24 * 3600
+RETREINO_SEM_DETECTOR_SEG = 600
 
 
 def deve_alertar(historico, ultimo_alerta, agora):
@@ -99,7 +104,26 @@ def verificar(conn, modelo, historico, ultimo_alerta, relatorio=None, faixas=Non
     return ultimo_alerta, aviso
 
 
-def estado_atual(amostra, inicio, n_treino, faixas, historico, ultimo_alerta, alertas, relatorio, detector):
+def precisa_treinar(tem_detector, treinado_em, agora):
+    espera = RETREINO_SEG if tem_detector else RETREINO_SEM_DETECTOR_SEG
+    return agora - treinado_em >= espera
+
+
+def retreinar(atual):
+    """Treina de novo; se falhar ou ainda faltar amostra, fica com o detector
+    atual. `atual` e o retorno são (modelo, n_treino, faixas)."""
+    try:
+        novo = treinar_detector()
+    except Exception as erro:  # banco ocupado, dado estranho: tenta na próxima
+        print(f"Retreino falhou ({erro}); mantendo o detector atual.")
+        return atual
+    if novo[0] is None and atual[0] is not None:
+        return atual
+    return novo
+
+
+def estado_atual(amostra, inicio, n_treino, faixas, historico, ultimo_alerta, alertas, relatorio, detector,
+                 treinado_em=0):
     return {
         "ts": amostra["timestamp"],
         "pid": os.getpid(),
@@ -107,6 +131,8 @@ def estado_atual(amostra, inicio, n_treino, faixas, historico, ultimo_alerta, al
         "intervalo_seg": INTERVALO_SEG,
         "detector": detector,
         "n_treino": n_treino,
+        "treinado_em": int(treinado_em),
+        "retreino_seg": RETREINO_SEG if detector else RETREINO_SEM_DETECTOR_SEG,
         "minimo_amostras": MINIMO_AMOSTRAS,
         "contaminacao": CONTAMINACAO,
         "faixas": faixas,
@@ -126,6 +152,7 @@ def main():
 
     inicio = int(time.time())
     modelo, n_treino, faixas = treinar_detector()
+    treinado_em = time.time()
     if modelo is None:
         print(f"Só {n_treino} amostras de treino (mínimo {MINIMO_AMOSTRAS}): coletando sem detecção.")
     else:
@@ -137,6 +164,12 @@ def main():
     alertas = 0
     try:
         while True:
+            if precisa_treinar(modelo is not None, treinado_em, time.time()):
+                tinha = modelo is not None
+                modelo, n_treino, faixas = retreinar((modelo, n_treino, faixas))
+                treinado_em = time.time()
+                if modelo is not None:
+                    print(f"Detector {'retreinado' if tinha else 'treinado'} com {n_treino} amostras.")
             amostra = {"timestamp": int(time.time()), **ler_memoria(), **ler_cpu()}
             salvar_amostra(conn, amostra)
             relatorio = {}
@@ -144,7 +177,7 @@ def main():
             ultimo_alerta, aviso = verificar(conn, modelo, historico, ultimo_alerta, relatorio, faixas)
             alertas += ultimo_alerta != antes
             gravar_estado(estado_atual(amostra, inicio, n_treino, faixas, historico,
-                                       ultimo_alerta, alertas, relatorio, modelo is not None))
+                                       ultimo_alerta, alertas, relatorio, modelo is not None, treinado_em))
 
             print(
                 f"{time.strftime('%H:%M:%S')} | CPU {amostra['cpu_uso_pct']}% | "
