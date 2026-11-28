@@ -104,7 +104,7 @@ pip install -r requirements.txt
 python sentinela.py
 ```
 
-The detector needs at least 300 samples (~1 hour) before it starts scoring. Until then, it only collects, and tries to train again every 10 minutes, so detection switches on by itself once there is enough data. After that it retrains once a day (and on every start), so it keeps adapting to your usage; if a retrain fails, it keeps the detector it had.
+The detector needs at least 300 samples (~1 hour) before it starts scoring. Until then, it only collects, and tries to train again every 10 minutes, so detection switches on by itself once there is enough data. After that it retrains once a day (and on every start), so it keeps adapting to your usage; if a retrain fails, it keeps the detector it had. The database keeps the last 30 days (about 13 MB), pruned at start and with each daily retrain; the simulated leak is never pruned, since it is the experiment's test set.
 
 ### As a systemd user service
 

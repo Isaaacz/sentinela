@@ -1,13 +1,14 @@
 import os
+import sqlite3
 import time
 from collections import deque
 
 from alertas import alertar
-from banco import conectar, criar_tabela, salvar_amostra
+from banco import conectar, criar_tabela, podar, salvar_amostra
 from coletor import ler_cpu, ler_memoria
 from estado import gravar_estado
 from features import features_atuais
-from modelo import CONTAMINACAO, FEATURES_MODELO, MINIMO_AMOSTRAS, selecionar, treinar_detector
+from modelo import CONTAMINACAO, FEATURES_MODELO, MINIMO_AMOSTRAS, PERIODO_VAZAMENTO, selecionar, treinar_detector
 
 INTERVALO_SEG = 10
 COOLDOWN_SEG = 300
@@ -18,6 +19,9 @@ MINIMO_ANOMALIAS = 5
 # houver dados (sem esperar o serviço reiniciar).
 RETREINO_SEG = 24 * 3600
 RETREINO_SEM_DETECTOR_SEG = 600
+# O banco guarda 30 dias (~13 MB), podados junto com cada treino. O vazamento
+# simulado fica para sempre: é o conjunto de teste do experimento do README.
+DIAS_RETENCAO = 30
 
 
 def deve_alertar(historico, ultimo_alerta, agora):
@@ -122,6 +126,23 @@ def retreinar(atual):
     return novo
 
 
+def periodo_preservado():
+    """O vazamento simulado em epoch, com 10 min antes (as features de cada
+    amostra precisam das 30 anteriores) e o último minuto inteiro."""
+    inicio, fim = (time.mktime(time.strptime(h, "%Y-%m-%d %H:%M")) for h in PERIODO_VAZAMENTO)
+    return int(inicio) - 600, int(fim) + 59
+
+
+def podar_antigas(conn, agora):
+    """Apaga o que passou de DIAS_RETENCAO, menos o vazamento. Banco ocupado
+    (a interface lendo) não é erro: poda no próximo treino."""
+    try:
+        return podar(conn, agora - DIAS_RETENCAO * 86400, [periodo_preservado()])
+    except sqlite3.OperationalError as erro:
+        print(f"Poda adiada ({erro}).")
+        return 0
+
+
 def estado_atual(amostra, inicio, n_treino, faixas, historico, ultimo_alerta, alertas, relatorio, detector,
                  treinado_em=0):
     return {
@@ -151,6 +172,8 @@ def main():
     criar_tabela(conn)
 
     inicio = int(time.time())
+    if apagadas := podar_antigas(conn, time.time()):
+        print(f"{apagadas} amostras com mais de {DIAS_RETENCAO} dias apagadas.")
     modelo, n_treino, faixas = treinar_detector()
     treinado_em = time.time()
     if modelo is None:
@@ -165,6 +188,8 @@ def main():
     try:
         while True:
             if precisa_treinar(modelo is not None, treinado_em, time.time()):
+                if apagadas := podar_antigas(conn, time.time()):
+                    print(f"{apagadas} amostras com mais de {DIAS_RETENCAO} dias apagadas.")
                 tinha = modelo is not None
                 modelo, n_treino, faixas = retreinar((modelo, n_treino, faixas))
                 treinado_em = time.time()

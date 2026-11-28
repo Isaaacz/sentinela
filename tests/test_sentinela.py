@@ -1,10 +1,14 @@
 from unittest.mock import patch
 
+import sqlite3
+import time
+
 import pytest
 
 import sentinela
 from sentinela import (COOLDOWN_SEG, RETREINO_SEG, RETREINO_SEM_DETECTOR_SEG, deve_alertar, explicar,
-                       fora_do_normal, mensagem, precisa_treinar, retreinar, verificar)
+                       fora_do_normal, mensagem, periodo_preservado, podar_antigas, precisa_treinar,
+                       retreinar, verificar)
 
 LINHA_VAZAMENTO = (1000, 2.0, 84.8, 15.4, 15, 1.5)
 
@@ -173,3 +177,31 @@ def test_retreinar_nao_perde_o_detector_por_falta_de_amostras():
     atual = (ModeloFalso(1), 400, FAIXAS)
     with patch.object(sentinela, "treinar_detector", return_value=(None, 120, {})):
         assert retreinar(atual) == atual
+
+
+def test_periodo_preservado_cobre_o_vazamento_e_a_janela_antes():
+    inicio, fim = periodo_preservado()
+    comeco_vazamento = time.mktime(time.strptime("2026-11-20 20:05", "%Y-%m-%d %H:%M"))
+    fim_vazamento = time.mktime(time.strptime("2026-11-20 20:25", "%Y-%m-%d %H:%M"))
+    assert inicio <= comeco_vazamento - 300   # as 30 amostras (5 min) que a primeira feature usa
+    assert fim >= fim_vazamento + 50          # o minuto 20:25 inteiro
+
+
+def test_podar_antigas_mantem_o_vazamento_e_os_ultimos_30_dias():
+    conn = sqlite3.connect(":memory:")
+    sentinela.criar_tabela(conn)
+    inicio, fim = periodo_preservado()
+    agora = fim + 90 * 86400
+    for ts in [inicio - 86400, inicio, fim, fim + 86400, agora - 29 * 86400, agora]:
+        sentinela.salvar_amostra(conn, {
+            "timestamp": ts, "total_kb": 1, "disponivel_kb": 1, "uso_pct": 1.0,
+            "swap_total_kb": 1, "swap_livre_kb": 1, "uso_swap_pct": 1.0, "cpu_uso_pct": 1.0,
+        })
+    assert podar_antigas(conn, agora) == 2
+    restantes = [ts for (ts,) in conn.execute("SELECT timestamp FROM amostras ORDER BY timestamp")]
+    assert restantes == [inicio, fim, agora - 29 * 86400, agora]
+
+
+def test_podar_antigas_com_banco_ocupado_tenta_depois():
+    with patch.object(sentinela, "podar", side_effect=sqlite3.OperationalError("database is locked")):
+        assert podar_antigas(None, time.time()) == 0
