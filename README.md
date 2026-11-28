@@ -6,6 +6,13 @@ A Linux system monitor that learns what "normal" looks like on your machine and 
 
 It reads CPU, RAM and swap straight from `/proc` every 10 seconds, stores the samples in SQLite, and scores each one with an **Isolation Forest** (unsupervised anomaly detection) trained on your own usage history. When the anomaly persists, it shows a desktop notification.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/vazamento-escuro.svg">
+  <img src="docs/vazamento-claro.svg" alt="RAM climbing during a simulated leak; the detector flags the samples where the 5-minute rise count leaves the normal range and alerts at 20:14, about four minutes in" width="100%">
+</picture>
+
+<sub>The simulated leak from the experiment below, replayed through the current detector (redraw it with <code>docs/grafico_vazamento.py</code>).</sub>
+
 ```
 16:01:24 | CPU 6.5% | RAM 83.6% | Swap 52.5%
 16:01:35 | CPU 2.2% | RAM 80.6% | Swap 58.1%
