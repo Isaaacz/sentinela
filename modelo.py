@@ -10,6 +10,12 @@ CAMINHO_DB = "sentinela.db"
 CONTAMINACAO = 0.01
 FEATURES_MODELO = ["uso_pct", "saldo_30", "cpu_media"]
 PERIODO_VAZAMENTO = ("2026-11-20 20:05", "2026-11-20 20:25")
+# Amostras por árvore. O padrão do sklearn (256) deixou de pegar o vazamento
+# quando o histórico cresceu: com 6 mil amostras marcava 0 de 115 (e oscilava
+# de 0 a 17 conforme a semente). Com cada árvore vendo o histórico inteiro, o
+# aviso sai entre 20:13 e 20:14 com 1.800, 3.000, 4.500 ou 6.200 amostras. O
+# teto mantém o treino diário em ~6 s com os 30 dias que o banco guarda.
+MAX_AMOSTRAS_ARVORE = 16384
 
 
 MINIMO_AMOSTRAS = 300
@@ -35,7 +41,8 @@ def no_periodo(timestamps, inicio, fim):
 
 
 def treinar(X):
-    modelo = IsolationForest(contamination=CONTAMINACAO, random_state=42)
+    modelo = IsolationForest(contamination=CONTAMINACAO, max_samples=min(len(X), MAX_AMOSTRAS_ARVORE),
+                             random_state=42)
     modelo.fit(X)
     return modelo
 

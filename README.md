@@ -91,6 +91,17 @@ RAM 92.4% · swap 15.4% · saldo +15 em 5 min · CPU média 1.5%
 
 Isolation Forest scores the *combination*, so every value can sit inside its own range and the point still be one your usage never produced; the alert then says exactly that ("combinação incomum"). The same ranges, the current score and the recent checks are written to `~/.cache/sentinela/estado.json` on every sample, for any interface that wants to show them.
 
+**6. More history broke it.** A week later, replaying the experiment against the grown history, the detector flagged **none** of the 115 leak samples. Isolation Forest builds each tree from a subsample, 256 points by default, and draws its cuts inside that subsample's range; with thousands of ordinary samples, the leak's `saldo_30` of +17 stopped being isolated faster than everything else, and the result swung with the random seed. Letting every tree see the whole history (capped at 16,384 samples, which keeps the daily retrain at about 6 s for 30 days of data) made it stable again. Five seeds per row:
+
+| Training samples | Default (256 per tree) | Whole history per tree |
+|---|---|---|
+| 1,800 | 16–39 flagged, alert by 20:14 | 39–46 flagged, alert by 20:14 |
+| 3,000 | 21–32 flagged, alert by 20:16 | 33–39 flagged, alert at 20:13 |
+| 4,500 | 0–22 flagged, sometimes **no alert** | 29–34 flagged, alert by 20:14 |
+| 6,200 | 0–13 flagged, usually **no alert** | 26–34 flagged, alert by 20:14 |
+
+False alarms stay at ~1% of samples either way. The lesson: an anomaly detector that retrains on its own data needs its evaluation replayed as that data grows, not just once.
+
 ## Running it
 
 Requires Linux (it reads `/proc`) and Python 3.15.
